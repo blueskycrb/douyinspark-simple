@@ -27,10 +27,14 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Verify Android SDK platform and build-tools
+      - name: Install Android SDK platform and build-tools
         run: |
           echo "ANDROID_HOME=$ANDROID_HOME"
-          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -1)
+          if [ -z "$SDKMANAGER" ]; then echo "sdkmanager not found"; exit 1; fi
+          echo "using $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
           echo "sdk packages ready"
 
       - name: Generate signing keystore
