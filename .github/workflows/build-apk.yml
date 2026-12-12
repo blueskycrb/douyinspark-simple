@@ -27,13 +27,11 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install SDK platform and build-tools
+      - name: Verify Android SDK platform and build-tools
         run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
           sdkmanager "platforms;android-36" "build-tools;36.0.0"
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          echo "sdk packages ready"
 
       - name: Generate signing keystore
         run: |
