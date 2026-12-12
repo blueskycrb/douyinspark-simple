@@ -63,10 +63,6 @@ class SettingsScreen(internal val shell: Shell) : PageView {
         root.addView(settingsHero())
 
         addRenewCard(root)
-        addRulesCard(root)
-        addRetryCard(root)
-        addRelationCard(root)
-        addFinishCard(root)
 
         root.addView(secHead("数据与工具"))
         root.addView(
@@ -173,14 +169,14 @@ class SettingsScreen(internal val shell: Shell) : PageView {
                     View(ctx).apply { background = ctx.shape(if (on) 0xFF35D0A5.toInt() else 0xFF8A8F98.toInt(), 5) },
                     ctx.lp(5, 5, right = 7),
                 )
-                addView(ctx.text("自动续火花 · " + (if (on) "已开启" else "已关闭") + " · 规则" + (if (config.renewRules.isDefault) "默认" else "自定义"), 11.5f, Tokens.ON_HERO_DIM))
+                addView(ctx.text("每天自动续火花 · " + (if (on) "已开启" else "已关闭"), 11.5f, Tokens.ON_HERO_DIM))
             },
         )
         body.addView(
             ctx.row().apply {
                 addView(hstat(tstr, "每天唤醒"), ctx.lp(0, WRAP, 1f))
+                addView(hstat("${config.forcedRenew.size}", "选中好友"), ctx.lp(0, WRAP, 1f))
                 addView(hstat(if (alarmOn) "正常" else "未启用", "调度兜底"), ctx.lp(0, WRAP, 1f))
-                addView(hstat(if (config.checkAtAlarmOnly) "开" else "关", "只在设定时间"), ctx.lp(0, WRAP, 1f))
             },
             ctx.lp(MATCH, WRAP, top = 10),
         )

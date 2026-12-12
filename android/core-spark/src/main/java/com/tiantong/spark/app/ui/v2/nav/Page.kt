@@ -25,11 +25,7 @@ enum class Page(val label: String, val glyph: String) {
         var toolsVisible: Boolean = false
 
         val main: List<Page>
-            get() = entries.filter {
-                if (it == DOCS) return@filter false
-                if (it == TOOLS || it == DEBUG) return@filter toolsVisible
-                true
-            }
+            get() = listOf(HOME, SETTINGS)
     }
 }
 

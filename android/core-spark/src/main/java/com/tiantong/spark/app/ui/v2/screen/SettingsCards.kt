@@ -97,24 +97,9 @@ internal fun SettingsScreen.addRenewCard(root: LinearLayout) {
                 )
                 addView(ctx.divider())
                 addView(
-                    ctx.toggleRow("只在设定时间检查", "关掉就是每次打开抖音都检查一遍", config.checkAtAlarmOnly, emoji = "📅", enabled = autoOn && alarmOn, indent = 16) { on ->
-                        shell.state.update { it.copy(checkAtAlarmOnly = on) }
-                    },
-                )
-                addView(ctx.divider())
-                addView(
                     ctx.settingRow(
-                        "", "检查范围",
-                        "只在唤醒时间前 10 分钟到后 ${config.checkWindowMinutes} 分钟内检查；默认 10 分钟",
-                        "${config.checkWindowMinutes} 分钟",
-                        emoji = "⏱",
-                        enabled = autoOn && alarmOn && config.checkAtAlarmOnly,
-                        indent = 32,
-                        onClick = {
-                            editInt("检查范围（分钟）", config.checkWindowMinutes, 1, 720) { v ->
-                                shell.state.update { it.copy(checkWindowMinutes = v) }
-                            }
-                        },
+                        "", "检查方式", "精简版：每次打开抖音都会检查，发过的当天不再重复", "全天",
+                        emoji = "⏱", enabled = false, indent = 16,
                     ),
                 )
             },

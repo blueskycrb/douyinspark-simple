@@ -1055,7 +1055,7 @@ function settings(){
 
   h += secHead('关于', '');
   h += '<div class="card" style="padding-top:8px;padding-bottom:8px">';
-  h += erow('ℹ️', '版本', '', 'v3.6.21（306021）', null, true);
+  h += erow('ℹ️', '版本', '', 'v3.6.22（306022）', null, true);
   h += erow('📜', '许可与来源', '', 'Apache-2.0', "openText('许可与来源','Apache License 2.0 · 部分交互表情名与协议来自 yfishyon/doumcp（Apache-2.0）。')", true);
   h += erow('🔗', '源码', '', 'GitHub', "toast('浏览器里打开仓库')", true);
   h += erow('📘', '使用文档', '', '查看', "go('docs')", true);
@@ -1135,7 +1135,7 @@ function renderDrawer(){
   const items = [['home','fire','状态看板',PENDING().length],['templates','tpl','模板',S.tpls.length],
 ['settings','gear','设置',0]];
   $('drawer').innerHTML =
-    '<div class="head"><b>抖音续火花cc</b><span>v3.6.21（306021）· 装于 12-02 12:50</span></div>' +
+    '<div class="head"><b>抖音续火花cc</b><span>v3.6.22（306022）· 装于 12-02 12:50</span></div>' +
     '<div class="dnav">' + items.map(it =>
       '<a class="' + (S.page === it[0] ? 'on' : '') + '" onclick="go(\'' + it[0] + '\')">' +
       '<span class="ic">' + IC[it[1]] + '</span>' + it[2] +

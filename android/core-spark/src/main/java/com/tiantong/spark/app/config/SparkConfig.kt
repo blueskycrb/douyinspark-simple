@@ -63,6 +63,7 @@ data class SparkConfig(
 
     val version: Int = 4,
     val enabled: Boolean = false,
+    val dailyMessage: String = "续火花～",
     val mcpEnabled: Boolean = true,
     val groups: List<TemplateGroup> = emptyList(),
     val conversations: List<ConversationTemplate> = emptyList(),
@@ -164,40 +165,11 @@ data class SparkConfig(
     }
 
     fun needsRenewal(snapshot: ConversationSnapshot): Boolean =
-        when (snapshot.conversationId) {
-            in forcedSkip -> false
-            in forcedRenew -> true
-            else -> {
-                val byState =
-                    when {
-                        snapshot.state == 2 -> renewRules.renewState2
-                        snapshot.state == 3 -> renewRules.renewState3
-                        else -> false
-                    }
-                byState &&
-                    !(snapshot.isGroup && renewRules.skipGroups) &&
-                    renewRules.dayAllowed(snapshot.days, snapshot.state)
-            }
-        }
+        snapshot.conversationId in forcedRenew && snapshot.conversationId !in forcedSkip
 
-    fun ruleAllowsSpark(spark: JSONObject?, isGroup: Boolean): Boolean {
-        if (isGroup && renewRules.skipGroups) return false
-        val state = spark?.optInt("state", -1) ?: -1
-        val days = spark?.optInt("days") ?: 0
-        val byState =
-            when {
-                state == 2 -> renewRules.renewState2
-                state == 3 -> renewRules.renewState3
-                else -> false
-            }
-        if (!byState) return false
-        return renewRules.dayAllowed(days, state)
-    }
+    fun ruleAllowsSpark(spark: JSONObject?, isGroup: Boolean): Boolean = true
 
-    fun inSendWindow(): Boolean {
-        val cal = Calendar.getInstance()
-        return renewRules.inWindow(cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE))
-    }
+    fun inSendWindow(): Boolean = true
 
     fun mergeSnapshots(
         fresh: List<ConversationSnapshot>,
@@ -321,6 +293,8 @@ data class SparkConfig(
 
     fun selectedIds(): Set<String> =
         snapshots.filter { !it.isHidden && needsRenewal(it) }.map { it.conversationId }.toSet()
+
+    fun chosenFriendIds(): Set<String> = selectedIds()
 
     fun pruneTemplates(now: Long): SparkConfig {
         val selected = selectedIds()

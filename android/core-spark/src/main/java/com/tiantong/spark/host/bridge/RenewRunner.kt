@@ -136,34 +136,23 @@ internal fun runRenewLocked(
     val skipped = JSONArray()
     val failed = JSONArray()
 
-    val pendingSandbox = mutableListOf<com.tiantong.spark.app.config.model.SandboxVar>()
-    val pendingSandboxDeletes = mutableListOf<Pair<String, String>>()
-    val macroOps = mutableListOf<SparkScriptEngine.MacroOp>()
+    val chosen: Set<String> =
+        if (only.isNotEmpty()) only
+        else config.forcedRenew - config.forcedSkip
 
     val candidates = mutableListOf<JSONObject>()
     for (index in 0 until conversations.length()) {
         val conversation = conversations.optJSONObject(index) ?: continue
-        val isGroup = conversation.optBoolean("isGroup")
         val conversationId = conversation.optString("conversationId")
         if (conversationId.isEmpty()) continue
-        if (only.isNotEmpty()) {
-
-            if (conversationId !in only) continue
-        } else {
-
-            if (conversationId in config.forcedSkip) continue
-            val spark = conversation.optJSONObject("spark")
-            val needsRenewal =
-                conversationId in config.forcedRenew ||
-                    config.ruleAllowsSpark(spark, isGroup)
-            if (!needsRenewal) continue
-        }
+        if (conversationId !in chosen) continue
         candidates += conversation
     }
 
-    if (only.isEmpty() && !config.inSendWindow()) {
-        HostTrace.add(context, "不在发送时段，跳过本轮")
-        com.tiantong.spark.core.DouToastHelper.show(context, "（不在发送时段，跳过）")
+    if (chosen.isEmpty()) {
+        val hint = "（每日续火花：还没选好友，去主页把要发的好友开关打开）"
+        HostTrace.add(context, hint)
+        com.tiantong.spark.core.DouToastHelper.show(context, hint)
         return JSONObject()
             .put("ok", true)
             .put("today", today)
@@ -190,202 +179,64 @@ internal fun runRenewLocked(
             .put("failed", failed)
     }
 
-    val waitingReply =
-        candidates.count { conv ->
-            val spark = conv.optJSONObject("spark")
-            config.sentDays[conv.optString("conversationId")] == today &&
-                spark != null &&
-                spark.optInt("state", -1) in 2..3
-        }
+    val dailyText = config.dailyMessage.trim().ifBlank { "续火花～" }
     val toSend = candidates.count { config.sentDays[it.optString("conversationId")] != today }
-    HostTrace.add(context, "待发 $toSend 个，待对方回复 $waitingReply 个")
-
-    if (toSend > 0 || waitingReply > 0) {
-        val pendingHint =
-            if (waitingReply == 0) {
-                "（待发 $toSend 个）"
-            } else {
-                "（待发 $toSend 个 · 待对方回复 $waitingReply 个）"
-            }
-        com.tiantong.spark.core.DouToastHelper.show(context, pendingHint)
-    }
+    HostTrace.add(context, "选中好友 ${chosen.size} 个，待发 $toSend 个（文案：${dailyText.take(24)}）")
 
     val sentThisRun = mutableSetOf<String>()
     val sendTimeoutSec = config.renewRules.sendTimeoutSec.coerceIn(3, 120)
-    val maxConsecutiveFailures = config.renewRules.maxConsecutiveFailures.coerceAtLeast(0)
-    var consecutiveFailures = 0
-    var sendAttempts = 0
-    var abortedReason = ""
     for (conversation in candidates) {
-        val isGroup = conversation.optBoolean("isGroup")
         val conversationId = conversation.optString("conversationId")
         if (!sentThisRun.add(conversationId)) continue
 
         val alreadySentToday = !ignoreSentToday && sentDaysNow[conversationId] == today
         if (alreadySentToday) {
-            skipped.put(JSONObject().put("conversationId", conversationId).put("reason", "今日已发送"))
+            skipped.put(
+                JSONObject().put("conversationId", conversationId)
+                    .put("name", displayName(conversation)).put("reason", "今日已发"),
+            )
             continue
         }
 
         val name = displayName(conversation)
-        val script = scriptFor(config, conversationId)
-        if (script.isEmpty()) {
-
-            skipped.put(JSONObject().put("conversationId", conversationId).put("name", name).put("reason", "没有文案"))
-            continue
-        }
-        val spark = conversation.optJSONObject("spark")
-        val rendered =
+        val outcome =
             runCatching {
-                SparkScriptEngine.renderFull(
-                    com.tiantong.spark.app.script.TemplateVarPrelude.of(
-                        config.templateVarsFor(conversationId),
-                    ) + script,
-                    buildVariables(conversation, spark),
-                    sandboxEnv(context, config, conversationId, conversations, only, ignoreSentToday),
-                    templateNameOf(config, conversationId),
-                    parentTemplateNameOf(config, conversationId),
-                )
-            }
-                .getOrElse { error ->
-                    if (error is EmptyResultException) {
-
-                        skipped.put(
-                            JSONObject().put("conversationId", conversationId).put("name", name)
-                                .put("reason", "没有内容"),
-                        )
-                        fireResultCallbacks(
-                            error.callbacks, conversationId, SparkScriptEngine.SEND_SKIPPED, "没有内容",
-                            pendingSandbox, pendingSandboxDeletes, macroOps,
-                        )
-                    } else {
-                        failed.put(
-                            JSONObject().put("conversationId", conversationId).put("name", name)
-                                .put("error", error.message ?: error.toString()),
-                        )
-                    }
-                    continue
-                }
-        pendingSandbox.addAll(rendered.sandboxWrites)
-        pendingSandboxDeletes.addAll(rendered.sandboxDeletes.map { it.owner to it.key })
-
-        macroOps +=
-            rendered.macroOps.map { op -> if (op.targetId.isBlank()) op.copy(targetId = conversationId) else op }
-        val text = rendered.text
-
-        val segments =
-            rendered.segments.ifEmpty { listOf(SparkScriptEngine.SendSegment("text", text = text)) }
-        val segResults = JSONArray()
-        var sentAny = false
-        var allOk = true
-        var firstReason = ""
-        var lastMsgId = 0L
-
-        if (sendAttempts > 0) {
-            val gapMs = randomGapMs(config.renewRules.sendGapMinSec, config.renewRules.sendGapMaxSec)
-            if (gapMs > 0) Thread.sleep(gapMs)
-        }
-        sendAttempts++
-
-        repeat(repeatCount.coerceAtLeast(1)) {
-        segments.forEach { seg ->
-            val ok: Boolean
-            val errorText: String
-            if (seg.kind == "text") {
-                val outcome =
-                    runCatching { JSONObject(ImMsgBridge.sendTextJson(conversationId, seg.text, 0L, "", sendTimeoutSec)) }.getOrNull()
-                ok = outcome != null && outcome.optBoolean("ok")
-                errorText = outcome?.optString("error").orEmpty().ifBlank { "发送失败" }
-                if (ok) lastMsgId = outcome?.optLong("msgId") ?: lastMsgId
-                segResults.put(
-                    JSONObject().put("handle", seg.handle).put("kind", "text").put("ok", ok)
-                        .put("reason", if (ok) "" else errorText),
-                )
-            } else {
-                val content = emojiContentFor(context, seg.name)
-                if (content == null) {
-                    ok = false
-                    errorText = "未知表情: ${seg.name}"
-                    segResults.put(
-                        JSONObject().put("handle", seg.handle).put("kind", "emoji").put("ok", false)
-                            .put("name", seg.name).put("reason", errorText),
-                    )
-                } else {
-                    val outcome =
-                        runCatching { JSONObject(ImMsgBridge.sendEmojiJson(conversationId, content, sendTimeoutSec)) }.getOrNull()
-                    ok = outcome != null && outcome.optBoolean("ok")
-                    errorText = outcome?.optString("error").orEmpty().ifBlank { "表情发送失败" }
-                    if (ok) lastMsgId = outcome?.optLong("msgId") ?: lastMsgId
-                    segResults.put(
-                        JSONObject().put("handle", seg.handle).put("kind", "emoji").put("ok", ok)
-                            .put("name", seg.name).put("reason", if (ok) "" else errorText),
-                    )
-                }
-            }
-            if (ok) sentAny = true else {
-                allOk = false
-                if (firstReason.isEmpty()) firstReason = errorText
-            }
-        }
-        }
-        val success = allOk && sentAny
-        val reason = if (success) "" else firstReason.ifBlank { "发送失败" }
-        fireResultCallbacks(
-            rendered.callbacks,
-            conversationId,
-            if (success) SparkScriptEngine.SEND_SUCCEED else SparkScriptEngine.SEND_FAILED,
-            reason,
-            pendingSandbox,
-            pendingSandboxDeletes,
-            macroOps,
-            segmentsJson = segResults.toString(),
-        )
+                JSONObject(ImMsgBridge.sendTextJson(conversationId, dailyText, 0L, "", sendTimeoutSec))
+            }.getOrNull()
+        val success = outcome != null && outcome.optBoolean("ok")
         if (success) {
             sentDaysNow[conversationId] = today
             pendingMarkSent += conversationId
             if (pendingMarkSent.size >= MARK_SENT_BATCH) flushMarkSent(context, pendingMarkSent, today)
             sent.put(
                 JSONObject().put("conversationId", conversationId).put("name", name)
-                    .put("text", text).put("msgId", lastMsgId)
-                    .put("segments", segResults.length()),
+                    .put("text", dailyText).put("msgId", outcome?.optLong("msgId") ?: 0L),
             )
         } else {
             failed.put(
                 JSONObject().put("conversationId", conversationId).put("name", name)
-                    .put("error", reason.ifBlank { "发送失败" })
-                    .put("segments", segResults),
+                    .put("error", outcome?.optString("error").orEmpty().ifBlank { "发送失败" }),
             )
-        }
-        if (success) {
-            consecutiveFailures = 0
-        } else {
-            consecutiveFailures++
-            if (maxConsecutiveFailures > 0 && consecutiveFailures >= maxConsecutiveFailures) {
-                abortedReason = "连续失败 $consecutiveFailures 次，已中止本轮"
-                HostTrace.add(context, abortedReason)
-                break
-            }
         }
     }
 
-    if (abortedReason.isNotEmpty()) failed.put(JSONObject().put("aborted", abortedReason))
     flushMarkSent(context, pendingMarkSent, today)
-    applyScriptMutations(context, config, pendingSandbox, pendingSandboxDeletes, macroOps)
     val skippedCount = skipped.length()
     val sentCount = sent.length()
     val failedCount = failed.length()
 
-    val text =
+    val summary =
         when {
             sentCount > 0 ->
-                "（抖音续火花cc：已发 $sentCount 个" +
-                    (if (skippedCount > 0) "，跳过 $skippedCount 个" else "") +
+                "（每日续火花：已发 $sentCount 个" +
+                    (if (skippedCount > 0) "，今日已发跳过 $skippedCount 个" else "") +
                     (if (failedCount > 0) "，失败 $failedCount 个" else "") + "）"
-            failedCount > 0 -> "（抖音续火花cc：$failedCount 个发送失败，其余今天已发）"
-            skippedCount > 0 -> "（今天这 $skippedCount 个都发过了，等对方回）"
-            else -> "（今天没有需要续火花的会话）"
+            failedCount > 0 -> "（每日续火花：$failedCount 个发送失败）"
+            skippedCount > 0 -> "（每日续火花：今天 $skippedCount 个都已发过）"
+            else -> "（每日续火花：没有待发好友）"
         }
-    com.tiantong.spark.core.DouToastHelper.show(context, text)
+    HostTrace.add(context, summary)
+    com.tiantong.spark.core.DouToastHelper.show(context, summary)
 
     return JSONObject()
         .put("ok", true)
@@ -407,12 +258,4 @@ private fun flushMarkSent(
     pending.clear()
 }
 
-private fun randomGapMs(
-    minSec: Int,
-    maxSec: Int,
-): Long {
-    val min = minSec.coerceAtLeast(0)
-    val max = maxSec.coerceAtLeast(min)
-    if (max <= 0) return 0L
-    return kotlin.random.Random.nextLong(min * 1_000L, max * 1_000L + 1L)
-}
+

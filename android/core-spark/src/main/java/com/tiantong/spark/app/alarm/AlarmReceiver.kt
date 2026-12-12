@@ -157,8 +157,6 @@ class AlarmReceiver : BroadcastReceiver() {
     ) {
         if (config.muteDuringRun) VolumeGuard.restore(app)
         applyAfterRun(app, config, prevPkg, wasAwake)
-
-        runCatching { RetryPlanner.afterRun(app) }.onFailure { ModLog.w("收尾动作执行失败：$it") }
     }
 
     private fun applyAfterRun(

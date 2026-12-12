@@ -81,13 +81,8 @@ internal fun hintModuleStoppedOncePerDay(
 fun scheduleOnAppStart() {
     val context = HostRuntime.context ?: return
 
-    if (ConfigClient.read(context)?.retryPending == true) {
-        runRetryRound(context)
-        return
-    }
-
     if (!shouldCheckNow(context)) {
-        ModLog.i("不在检查时间窗内，本次不检查")
+        ModLog.i("当前不满足检查条件，本次不检查")
         return
     }
     Thread(

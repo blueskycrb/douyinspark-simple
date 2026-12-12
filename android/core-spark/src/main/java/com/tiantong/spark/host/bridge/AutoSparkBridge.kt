@@ -72,21 +72,7 @@ internal fun markRunDay(
     runCatching { ConfigClient.markRunDay(context, day) }
 }
 
-internal fun shouldCheckNow(context: Context): Boolean {
-    val config = ConfigClient.read(context) ?: return true
-    if (!config.checkAtAlarmOnly) return true
-    if (config.alarmHour !in 0..23) return true
-    val target =
-        Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, config.alarmHour)
-            set(Calendar.MINUTE, config.alarmMinute)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-    val diff = System.currentTimeMillis() - target
-    val windowAfterMs = config.checkWindowMinutes.coerceIn(1, 24 * 60).toLong() * 60_000L
-    return diff >= -ALARM_WINDOW_BEFORE_MS && diff <= windowAfterMs
-}
+internal fun shouldCheckNow(context: Context): Boolean = true
 
 fun startDayWatcher(application: android.app.Application) {
     if (!watcherInstalled.compareAndSet(false, true)) return
@@ -104,8 +90,7 @@ fun startDayWatcher(application: android.app.Application) {
 
                 Thread {
                     touchHostIfStale(context)
-                    if (enteredForeground) scanOnForeground(context) else pushSnapshotIfStale(context)
-                    autoRunIfDayChanged(context)
+                    if (enteredForeground) autoRunIfDayChanged(context) else pushSnapshotIfStale(context)
                 }.start()
                 rescheduleWatcher()
             }
@@ -142,41 +127,30 @@ private fun rescheduleWatcher() {
     )
 }
 
-private fun watcherDelayMs(): Long {
-    val calendar = java.util.Calendar.getInstance()
-    val minutes = calendar.get(java.util.Calendar.HOUR_OF_DAY) * 60 + calendar.get(java.util.Calendar.MINUTE)
-    val lateWindow = 23 * 60 + 58
-    val eveningStart = 23 * 60 + 30
-    val earlyWindow = 5
-    val failedRecently = System.currentTimeMillis() - lastSnapshotFailMs < 5 * 60_000L
-    return when {
+private fun watcherDelayMs(): Long = 3 * 60_000L
 
-        minutes >= lateWindow || minutes < earlyWindow -> if (failedRecently) 60_000L else 5_000L
-
-        minutes >= eveningStart -> 60_000L
-
-        else -> ((eveningStart - minutes).toLong() * 60_000L).coerceAtLeast(60_000L)
-    }
+private fun hasPendingFriend(context: Context): Boolean {
+    val config = ConfigClient.read(context) ?: return true
+    if (!config.enabled) return false
+    val today = dayKey(Date())
+    val chosen = config.forcedRenew - config.forcedSkip
+    return chosen.any { config.sentDays[it] != today }
 }
 
 private fun autoRunIfDayChanged(context: Context) {
-    val today = dayKey(Date())
-    if (lastRunDay(context) == today) return
+    if (!hasPendingFriend(context)) return
     if (!autoRunning.compareAndSet(false, true)) return
     try {
-
-        if (!pushSnapshotToModule(context)) lastSnapshotFailMs = System.currentTimeMillis()
         val summary = runRenew(context, respectEnabled = true)
         if (summary.optBoolean("ok")) {
-            markRunDay(context, today)
             lastAutoRunMs = System.currentTimeMillis()
             val sent = summary.optJSONArray("sent")?.length() ?: 0
-            HostTrace.add(context, "跨天补跑完成：已发 $sent 个")
+            HostTrace.add(context, "本轮完成：已发 $sent 个")
+            markRunDay(context, dayKey(Date()))
         }
-
         pushSnapshotToModule(context, attempts = 2, syncMedia = true)
     } catch (error: Throwable) {
-        ModLog.e("跨天补跑失败", error)
+        ModLog.e("自动发送轮失败", error)
     } finally {
         autoRunning.set(false)
     }
